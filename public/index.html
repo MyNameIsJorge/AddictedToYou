@@ -7,6 +7,7 @@
   <meta name="description" content="Un espacio privado para celebrar cada pequeño avance.">
   <title>Un día a la vez · AddictedToYou</title>
   <link rel="stylesheet" href="/styles.css">
+  <script src="/facts.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -43,18 +44,19 @@
         <div class="hero">
           <div class="hero-copy">
             <p class="eyebrow light">TU PEQUEÑO RINCÓN</p>
-            <h1>Hola, bonita <span aria-hidden="true">✳</span></h1>
+            <h1>Hola, María <span aria-hidden="true">✳</span></h1>
             <p>Hoy también es una oportunidad para cuidarte. Aquí no hay días perfectos, solo pasos que merecen ser vistos.</p>
             <div class="hero-date" id="heroDate"></div>
           </div>
-          <div class="hero-art" aria-hidden="true"><div class="art-orbit orbit-one"></div><div class="art-orbit orbit-two"></div><div class="art-center">♡</div><span class="art-spark spark-one">✦</span><span class="art-spark spark-two">✧</span><span class="art-spark spark-three">✳</span></div>
+          <div class="hero-fact"><div class="hero-fact-top"><span>¿SABÍAS QUE...?</span><span aria-hidden="true">✦</span></div><p id="factText"></p><div class="hero-fact-bottom"><a id="factSource" href="#" target="_blank" rel="noopener noreferrer">Ver fuente ↗</a><button id="nextFact" type="button" aria-label="Ver otro dato">Otro dato →</button></div></div>
         </div>
+        <div id="planProgress" class="plan-progress"></div>
         <div class="stat-grid" id="homeStats"></div>
         <div class="two-column">
           <section class="card entry-card">
             <div class="card-heading"><div><p id="entryEyebrow" class="eyebrow">TU MOMENTO DE HOY</p><h2 id="entryHeading">¿Cómo te ha ido?</h2><p class="muted">Tómate un minuto para registrar tu día.</p><button id="backToToday" class="text-button hidden" type="button">← Volver a hoy</button></div><div class="heading-icon">✎</div></div>
             <form id="entryForm">
-              <div class="form-group"><label>¿Has comido chocolate hoy?</label><div class="choice-row" role="radiogroup" aria-label="¿Has comido chocolate hoy?"><label class="choice"><input type="radio" name="chocolate" value="0" required><span>🌿 No, hoy no</span></label><label class="choice"><input type="radio" name="chocolate" value="1"><span>🤍 Sí, y está bien contarlo</span></label></div></div>
+              <div class="form-group"><label>¿Has tomado dulces con chocolate hoy?</label><p class="hint">Chocolatinas, galletas, cremas de cacao y similares.</p><div class="choice-row" role="radiogroup" aria-label="¿Has tomado dulces con chocolate hoy?"><label class="choice"><input type="radio" name="chocolate" value="0" required><span>🌿 No, hoy no</span></label><label class="choice"><input type="radio" name="chocolate" value="1"><span>🤍 Sí, y está bien contarlo</span></label></div></div>
               <div class="form-group"><label for="resisted">¿A cuántas tentaciones te has resistido?</label><div class="stepper"><button id="minusResisted" type="button" aria-label="Restar una tentación">−</button><input id="resisted" name="resisted" type="number" min="0" max="99" value="0" required><button id="plusResisted" type="button" aria-label="Sumar una tentación">+</button></div></div>
               <div class="form-group"><label>¿Cómo te has sentido?</label><div class="mood-row" role="radiogroup" aria-label="Estado de ánimo"><label class="mood"><input type="radio" name="mood" value="1" required><span><b>😔</b><small>Difícil</small></span></label><label class="mood"><input type="radio" name="mood" value="2"><span><b>😕</b><small>Bajita</small></span></label><label class="mood"><input type="radio" name="mood" value="3"><span><b>😌</b><small>Normal</small></span></label><label class="mood"><input type="radio" name="mood" value="4"><span><b>😊</b><small>Bien</small></span></label><label class="mood"><input type="radio" name="mood" value="5"><span><b>🥰</b><small>Genial</small></span></label></div></div>
               <div class="form-group"><label for="note">¿Qué reto has superado hoy?</label><textarea id="note" name="note" rows="3" maxlength="1000" placeholder="Puede ser algo grande o muy pequeño…"></textarea><small class="hint">También puedes escribir cómo te sentiste. Este espacio es tuyo.</small></div>
@@ -71,16 +73,19 @@
       <section id="section-progreso" class="section">
         <div class="section-heading"><p class="eyebrow">MIRANDO HACIA ATRÁS</p><h1>Tu progreso<span class="brand-dot">.</span></h1><p class="muted">Cada registro es una forma de conocerte mejor.</p></div>
         <div class="stat-grid" id="progressStats"></div>
-        <div class="chart-grid"><div class="card chart-card"><div class="card-heading"><div><p class="eyebrow">ÚLTIMOS 14 DÍAS</p><h2>Días sin chocolate</h2></div><span class="legend"><i></i> Registrado</span></div><div id="dayChart" class="day-chart"></div></div><div class="card chart-card"><div class="card-heading"><div><p class="eyebrow">TU BIENESTAR</p><h2>Estado de ánimo</h2></div></div><div id="moodChart" class="mood-chart"></div></div></div>
+        <div class="chart-grid"><div class="card chart-card"><div class="card-heading"><div><p class="eyebrow">ÚLTIMOS 14 DÍAS</p><h2>Días sin esos dulces</h2></div><span class="legend"><i></i> Registrado</span></div><div id="dayChart" class="day-chart"></div></div><div class="card chart-card"><div class="card-heading"><div><p class="eyebrow">TU BIENESTAR</p><h2>Estado de ánimo</h2></div></div><div id="moodChart" class="mood-chart"></div></div></div>
         <div class="chart-grid"><div class="card chart-card"><div class="card-heading"><div><p class="eyebrow">OPCIONAL</p><h2>Tu peso</h2></div></div><div id="weightChart" class="line-chart"></div></div><div class="card chart-card"><div class="card-heading"><div><p class="eyebrow">EN IMÁGENES</p><h2>Tu galería</h2></div></div><div id="photoGallery" class="photo-gallery"></div></div></div>
         <p class="chart-disclaimer">El peso, el ánimo y la piel pueden cambiar por muchos motivos. Estas gráficas te ayudan a observar tu experiencia, sin sacar conclusiones médicas.</p>
       </section>
 
-      <section id="section-recompensas" class="section"><div class="section-heading"><p class="eyebrow">PEQUEÑOS GRANDES MOTIVOS</p><h1>Algo que celebrar<span class="brand-dot">.</span></h1><p class="muted">Tus recompensas se desbloquean con tu mejor racha. Disfrútalas a tu ritmo.</p></div><div class="reward-grid" id="rewardGrid"></div><div class="reward-note">♡ Las recompensas celebran el esfuerzo, y tu valor no depende de la racha.</div></section>
+      <section id="section-recompensas" class="section"><div class="section-heading"><p class="eyebrow">PEQUEÑOS GRANDES MOTIVOS</p><h1>Algo que celebrar<span class="brand-dot">.</span></h1><p class="muted">90 días para cuidarte. Las recompensas se desbloquean con días sin dulces de chocolate acumulados, aunque una racha se interrumpa.</p></div><div class="reward-grid" id="rewardGrid"></div><div class="reward-note">♡ Las recompensas celebran el esfuerzo, y tu valor no depende de ningún número.</div></section>
 
       <section id="section-historial" class="section"><div class="section-heading"><p class="eyebrow">TU CAMINO</p><h1>Todos tus días<span class="brand-dot">.</span></h1><p class="muted">Puedes revisar y corregir cualquier registro.</p></div><div id="historyList" class="history-list"></div><div class="data-actions"><a class="text-button" href="/api/export" download>↓ Descargar mis datos (JSON)</a></div></section>
     </main>
     <footer class="footer"><span>Un día a la vez ♡</span><span>Hecho para acompañarte, siempre.</span></footer>
+  </div>
+  <div id="feedbackOverlay" class="feedback-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="feedbackTitle">
+    <div id="feedbackCard" class="feedback-card"><div id="feedbackConfetti" class="feedback-confetti" aria-hidden="true"></div><button id="closeFeedback" class="feedback-close" type="button" aria-label="Cerrar">×</button><div id="feedbackSymbol" class="feedback-symbol" aria-hidden="true">♡</div><p class="eyebrow">UN MOMENTO PARA TI</p><h2 id="feedbackTitle"></h2><p id="feedbackMessage"></p><button id="breathingButton" class="button breathing-button hidden" type="button">Hacer una pausa de 20 s</button><p id="breathingPrompt" class="breathing-prompt" aria-live="polite"></p><button id="feedbackContinue" class="button primary full" type="button">Seguir adelante →</button></div>
   </div>
 </body>
 </html>

@@ -8,7 +8,7 @@ const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aty-test-'));
 process.env.DATA_DIR = tempDir;
 process.env.APP_PASSWORD = 'una-clave-de-prueba';
 process.env.SESSION_SECRET = 'test-secret-with-more-than-thirty-two-characters';
-const { app, db, getStats, previousDay } = require('../server');
+const { app, db, getStats, getPlan, previousDay } = require('../server');
 
 test('racha: cuenta días consecutivos y respeta los días sin registro', () => {
   const entries = [
@@ -21,6 +21,9 @@ test('racha: cuenta días consecutivos y respeta los días sin registro', () => 
   });
   entries.unshift({ day: '2026-12-11', chocolate: 1, resisted: 0 });
   assert.equal(getStats(entries, '2026-12-11').currentStreak, 0);
+  assert.deepEqual(getPlan('2026-12-07', '2026-12-11'), {
+    startDay: '2026-12-07', endDay: '2027-03-06', dayNumber: 5, remainingDays: 85, completed: false
+  });
 });
 
 test('acceso, registros, foto, recompensa, exportación y borrado', async () => {
@@ -38,7 +41,7 @@ test('acceso, registros, foto, recompensa, exportación y borrado', async () => 
     const initial = await (await auth('/api/state')).json();
     const today = initial.today;
     const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c636000020000050001a5f645400000000049454e44ae426082', 'hex');
-    for (let i = 2; i >= 0; i--) {
+    for (let i = 6; i >= 0; i--) {
       let day = today;
       for (let j = 0; j < i; j++) day = previousDay(day);
       const form = new FormData();
@@ -48,15 +51,16 @@ test('acceso, registros, foto, recompensa, exportación y borrado', async () => 
       assert.equal(response.status, 200);
     }
     const state = await (await auth('/api/state')).json();
-    assert.equal(state.stats.currentStreak, 3);
-    assert.equal(state.stats.resistedTotal, 6);
+    assert.equal(state.stats.currentStreak, 7);
+    assert.equal(state.stats.resistedTotal, 28);
+    assert.equal(state.plan.dayNumber, 7);
     assert.equal(state.rewards[0].unlocked, true);
     assert.equal((await auth(`/api/photos/${today}`)).headers.get('content-type'), 'image/png');
     assert.equal((await request(`/api/photos/${today}`)).status, 401);
     const claim = await auth('/api/rewards/1/claim', { method: 'POST' });
     assert.equal((await claim.json()).rewards[0].claimedAt !== null, true);
     const exported = await (await auth('/api/export')).json();
-    assert.equal(exported.entries.length, 3);
+    assert.equal(exported.entries.length, 7);
     assert.ok(exported.entries.find(entry => entry.day === today).photoBase64);
     const edit = new FormData();
     edit.set('chocolate', '1'); edit.set('resisted', '0'); edit.set('mood', '2'); edit.set('note', 'Día difícil');
@@ -64,6 +68,7 @@ test('acceso, registros, foto, recompensa, exportación y borrado', async () => 
     assert.equal((await edited.json()).stats.currentStreak, 0);
     assert.equal((await auth(`/api/entries/${today}`, { method: 'DELETE' })).status, 200);
     assert.equal((await auth(`/api/photos/${today}`)).status, 404);
+    assert.equal((await (await auth('/api/state')).json()).plan.startDay, (() => { let day = today; for (let i = 0; i < 6; i++) day = previousDay(day); return day; })());
     assert.equal((await auth('/api/logout', { method: 'POST' })).status, 200);
     assert.equal((await auth('/api/state')).status, 401);
   } finally {

@@ -7,7 +7,9 @@ Una app privada y sencilla para registrar cada día, observar el progreso y cele
 - Check diario sobre el chocolate, tentaciones resistidas, estado de ánimo y una nota sobre los retos del día.
 - Peso y selfie opcionales. Se pueden cambiar o borrar en cualquier momento.
 - Racha actual, mejor racha, gráficas de los registros y galería de fotos.
-- Recompensas al alcanzar rachas de 3, 7, 14 y 30 días: masaje de pies, cena, vestido y plan sorpresa.
+- Plan de 90 días desde el primer registro. La racha sigue visible, pero las recompensas se desbloquean por días sin dulces de chocolate acumulados: 7, 20, 33, 46, 59, 72 y 84 días. Un día difícil no borra el progreso anterior.
+- Un dato rotativo en la portada sobre etiquetas, azúcares, salud dental y lo que se conoce sobre ultraprocesados, con enlace a su fuente.
+- Una celebración al guardar el día, adaptada al estado de ánimo. En días difíciles ofrece una pausa breve de respiración.
 - Edición y eliminación de registros anteriores, y exportación completa en JSON, incluidas las fotos en base64.
 
 El tono de la app evita juzgar los días difíciles. Las gráficas de peso, ánimo y fotos son herramientas personales de observación; no atribuyen cambios de salud al consumo de chocolate.

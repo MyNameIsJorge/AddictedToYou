@@ -39,13 +39,22 @@ db.exec(`
     token_hash TEXT PRIMARY KEY,
     expires_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  INSERT OR IGNORE INTO settings (key, value)
+    SELECT 'plan_start', day FROM entries ORDER BY day ASC LIMIT 1;
 `);
 
 const rewards = [
-  { id: 1, days: 3, icon: '🧖', title: 'Masaje de pies', detail: 'Un rato para desconectar, solo para ti.' },
-  { id: 2, days: 7, icon: '🍽️', title: 'Cena especial', detail: 'Una cena juntos donde tú elijas.' },
-  { id: 3, days: 14, icon: '👗', title: 'Un vestido nuevo', detail: 'Elegimos uno que te haga ilusión.' },
-  { id: 4, days: 30, icon: '✨', title: 'Plan sorpresa', detail: 'Una experiencia pensada para celebrarte.' }
+  { id: 1, days: 7, icon: '🧖', title: 'Masaje de pies', detail: 'Un rato tranquilo para desconectar, solo para ti.' },
+  { id: 5, days: 20, icon: '🎬', title: 'Noche de cine en casa', detail: 'Tú eliges la peli y preparamos un plan acogedor.' },
+  { id: 6, days: 33, icon: '🧺', title: 'Pícnic juntos', detail: 'Una tarde fuera para celebrar el camino recorrido.' },
+  { id: 2, days: 46, icon: '🍽️', title: 'Cena especial', detail: 'Una cena juntos donde tú elijas.' },
+  { id: 7, days: 59, icon: '🕯️', title: 'Spa casero', detail: 'Música, calma y una noche dedicada a ti.' },
+  { id: 4, days: 72, icon: '✨', title: 'Plan sorpresa', detail: 'Una experiencia sencilla pensada para celebrarte.' },
+  { id: 3, days: 84, icon: '👗', title: 'Un vestido nuevo', detail: 'Elegimos uno que te haga ilusión.' }
 ];
 
 app.disable('x-powered-by');
@@ -102,6 +111,15 @@ function getStats(entries, today = todayMadrid()) {
     chocolateFreeDays: entries.filter(entry => entry.chocolate === 0).length,
     loggedDays: entries.length
   };
+}
+function getPlan(startDay, today = todayMadrid()) {
+  if (!startDay) return { startDay: null, endDay: null, dayNumber: 0, remainingDays: 90, completed: false };
+  const start = new Date(`${startDay}T12:00:00Z`);
+  const current = new Date(`${today}T12:00:00Z`);
+  const end = new Date(start);
+  end.setUTCDate(end.getUTCDate() + 89);
+  const elapsed = Math.max(1, Math.floor((current - start) / 86_400_000) + 1);
+  return { startDay, endDay: end.toISOString().slice(0, 10), dayNumber: Math.min(90, elapsed), remainingDays: Math.max(0, 90 - elapsed), completed: elapsed >= 90 };
 }
 
 function hashToken(value) { return crypto.createHmac('sha256', secret).update(value).digest('hex'); }
@@ -161,7 +179,8 @@ function state() {
   const entries = db.prepare(`SELECT ${entryColumns} FROM entries ORDER BY day DESC`).all();
   const stats = getStats(entries);
   const claimed = new Map(db.prepare('SELECT id, claimed_at FROM rewards').all().map(row => [row.id, row.claimed_at]));
-  return { today: todayMadrid(), entries, stats, rewards: rewards.map(reward => ({ ...reward, unlocked: stats.bestStreak >= reward.days, claimedAt: claimed.get(reward.id) || null })) };
+  const planStart = db.prepare("SELECT value FROM settings WHERE key = 'plan_start'").get()?.value || null;
+  return { today: todayMadrid(), entries, stats, plan: getPlan(planStart), rewards: rewards.map(reward => ({ ...reward, unlocked: stats.chocolateFreeDays >= reward.days || Boolean(claimed.get(reward.id)), claimedAt: claimed.get(reward.id) || null })) };
 }
 app.get('/api/state', requireAuth, (req, res) => res.json(state()));
 
@@ -197,6 +216,7 @@ app.put('/api/entries/:day', requireAuth, requireSameOrigin, upload.single('phot
     ON CONFLICT(day) DO UPDATE SET chocolate=excluded.chocolate, resisted=excluded.resisted,
     mood=excluded.mood, weight=excluded.weight, note=excluded.note, photo=excluded.photo,
     photo_type=excluded.photo_type, updated_at=CURRENT_TIMESTAMP`).run(day, Number(chocolate), resisted, mood, weight, note, photo, photoType);
+  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('plan_start', ?)").run(day);
   res.json(state());
 });
 app.delete('/api/entries/:day', requireAuth, requireSameOrigin, (req, res) => {
@@ -212,7 +232,7 @@ app.get('/api/photos/:day', requireAuth, (req, res) => {
 });
 app.post('/api/rewards/:id/claim', requireAuth, requireSameOrigin, (req, res) => {
   const reward = rewards.find(item => item.id === Number(req.params.id));
-  if (!reward || getStats(db.prepare(`SELECT ${entryColumns} FROM entries ORDER BY day DESC`).all()).bestStreak < reward.days) {
+  if (!reward || getStats(db.prepare(`SELECT ${entryColumns} FROM entries ORDER BY day DESC`).all()).chocolateFreeDays < reward.days) {
     return res.status(400).json({ error: 'Esta recompensa todavía no está disponible.' });
   }
   db.prepare('INSERT INTO rewards (id, claimed_at) VALUES (?, CURRENT_TIMESTAMP) ON CONFLICT(id) DO NOTHING').run(reward.id);
@@ -222,7 +242,7 @@ app.get('/api/export', requireAuth, (req, res) => {
   const entries = db.prepare('SELECT * FROM entries ORDER BY day DESC').all().map(({ photo, photo_type, ...entry }) => ({
     ...entry, photoType: photo_type, photoBase64: photo ? photo.toString('base64') : null
   }));
-  const exportData = { exportedAt: new Date().toISOString(), entries, rewards: db.prepare('SELECT id, claimed_at FROM rewards').all() };
+  const exportData = { exportedAt: new Date().toISOString(), planStart: db.prepare("SELECT value FROM settings WHERE key = 'plan_start'").get()?.value || null, entries, rewards: db.prepare('SELECT id, claimed_at FROM rewards').all() };
   res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="mi-progreso.json"' }).send(JSON.stringify(exportData, null, 2));
 });
 app.get('/health', (req, res) => res.json({ ok: true }));
@@ -234,4 +254,4 @@ app.use((error, req, res, next) => {
 });
 
 if (require.main === module) app.listen(port, '0.0.0.0', () => console.log(`AddictedToYou en http://localhost:${port}`));
-module.exports = { app, db, getStats, previousDay };
+module.exports = { app, db, getStats, getPlan, previousDay };
