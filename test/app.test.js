@@ -32,6 +32,14 @@ test('acceso, registros, foto, recompensa, exportación y borrado', async () => 
   const base = `http://127.0.0.1:${server.address().port}`;
   const request = (url, options = {}) => fetch(base + url, { ...options, headers: { Origin: base, ...options.headers } });
   try {
+    const home = await request('/');
+    const html = await home.text();
+    assert.match(home.headers.get('cache-control'), /no-store/);
+    assert.match(html, /styles\.css\?v=20261211-2/);
+    assert.match(html, /app\.js\?v=20261211-2/);
+    for (const asset of ['/styles.css?v=20261211-2', '/facts.js?v=20261211-2', '/app.js?v=20261211-2']) {
+      assert.match((await request(asset)).headers.get('cache-control'), /no-store/);
+    }
     assert.equal((await request('/api/state')).status, 401);
     assert.equal((await request('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'no' }) })).status, 401);
     const login = await request('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: process.env.APP_PASSWORD }) });

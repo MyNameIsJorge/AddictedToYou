@@ -65,7 +65,7 @@ app.use((req, res, next) => {
     'Referrer-Policy': 'no-referrer',
     'X-Frame-Options': 'DENY',
     'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
-    'Cache-Control': req.path.startsWith('/api/') ? 'no-store' : 'public, max-age=300'
+    'Cache-Control': 'no-store'
   });
   next();
 });
@@ -246,7 +246,9 @@ app.get('/api/export', requireAuth, (req, res) => {
   res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="mi-progreso.json"' }).send(JSON.stringify(exportData, null, 2));
 });
 app.get('/health', (req, res) => res.json({ ok: true }));
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders(res) { res.setHeader('Cache-Control', 'no-store'); }
+}));
 app.use((error, req, res, next) => {
   if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ error: 'La foto no puede superar 3 MB.' });
   console.error(error);
