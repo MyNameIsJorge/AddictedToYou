@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f3ed">
+  <meta name="description" content="Un espacio privado para celebrar cada pequeño avance.">
+  <title>Un día a la vez · AddictedToYou</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div id="loginScreen" class="login-screen hidden">
+    <div class="login-decoration" aria-hidden="true">✷</div>
+    <form id="loginForm" class="login-card">
+      <div class="brand-mark">♡</div>
+      <p class="eyebrow">UN ESPACIO SOLO PARA TI</p>
+      <h1>Un día<br><em>a la vez.</em></h1>
+      <p class="muted">Para celebrar lo que consigues, escucharte y recordar que cada día cuenta.</p>
+      <label for="password">Contraseña</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required placeholder="Tu contraseña">
+      <button class="button primary full" type="submit">Entrar en mi espacio <span aria-hidden="true">→</span></button>
+      <p id="loginError" class="form-error" role="alert"></p>
+    </form>
+    <p class="login-footer">Hecho con cariño, para acompañarte ♡</p>
+  </div>
+
+  <div id="appScreen" class="app-shell hidden">
+    <header class="topbar">
+      <a class="brand" href="#hoy" aria-label="Ir al inicio"><span class="brand-mark small">♡</span><span>un día a la vez<span class="brand-dot">.</span></span></a>
+      <div class="topbar-right"><span class="privacy-pill"><span class="privacy-dot"></span> Tu espacio privado</span><button id="logoutButton" class="icon-button" type="button" title="Cerrar sesión" aria-label="Cerrar sesión">↪</button></div>
+    </header>
+    <main class="page-wrap">
+      <nav class="tabs" aria-label="Secciones">
+        <button class="tab active" data-tab="hoy" type="button">✦ <span>Hoy</span></button>
+        <button class="tab" data-tab="progreso" type="button">▥ <span>Mi progreso</span></button>
+        <button class="tab" data-tab="recompensas" type="button">✧ <span>Recompensas</span></button>
+        <button class="tab" data-tab="historial" type="button">◷ <span>Historial</span></button>
+      </nav>
+      <div id="notice" class="notice hidden" role="status"></div>
+
+      <section id="section-hoy" class="section active">
+        <div class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow light">TU PEQUEÑO RINCÓN</p>
+            <h1>Hola, bonita <span aria-hidden="true">✳</span></h1>
+            <p>Hoy también es una oportunidad para cuidarte. Aquí no hay días perfectos, solo pasos que merecen ser vistos.</p>
+            <div class="hero-date" id="heroDate"></div>
+          </div>
+          <div class="hero-art" aria-hidden="true"><div class="art-orbit orbit-one"></div><div class="art-orbit orbit-two"></div><div class="art-center">♡</div><span class="art-spark spark-one">✦</span><span class="art-spark spark-two">✧</span><span class="art-spark spark-three">✳</span></div>
+        </div>
+        <div class="stat-grid" id="homeStats"></div>
+        <div class="two-column">
+          <section class="card entry-card">
+            <div class="card-heading"><div><p id="entryEyebrow" class="eyebrow">TU MOMENTO DE HOY</p><h2 id="entryHeading">¿Cómo te ha ido?</h2><p class="muted">Tómate un minuto para registrar tu día.</p><button id="backToToday" class="text-button hidden" type="button">← Volver a hoy</button></div><div class="heading-icon">✎</div></div>
+            <form id="entryForm">
+              <div class="form-group"><label>¿Has comido chocolate hoy?</label><div class="choice-row" role="radiogroup" aria-label="¿Has comido chocolate hoy?"><label class="choice"><input type="radio" name="chocolate" value="0" required><span>🌿 No, hoy no</span></label><label class="choice"><input type="radio" name="chocolate" value="1"><span>🤍 Sí, y está bien contarlo</span></label></div></div>
+              <div class="form-group"><label for="resisted">¿A cuántas tentaciones te has resistido?</label><div class="stepper"><button id="minusResisted" type="button" aria-label="Restar una tentación">−</button><input id="resisted" name="resisted" type="number" min="0" max="99" value="0" required><button id="plusResisted" type="button" aria-label="Sumar una tentación">+</button></div></div>
+              <div class="form-group"><label>¿Cómo te has sentido?</label><div class="mood-row" role="radiogroup" aria-label="Estado de ánimo"><label class="mood"><input type="radio" name="mood" value="1" required><span><b>😔</b><small>Difícil</small></span></label><label class="mood"><input type="radio" name="mood" value="2"><span><b>😕</b><small>Bajita</small></span></label><label class="mood"><input type="radio" name="mood" value="3"><span><b>😌</b><small>Normal</small></span></label><label class="mood"><input type="radio" name="mood" value="4"><span><b>😊</b><small>Bien</small></span></label><label class="mood"><input type="radio" name="mood" value="5"><span><b>🥰</b><small>Genial</small></span></label></div></div>
+              <div class="form-group"><label for="note">¿Qué reto has superado hoy?</label><textarea id="note" name="note" rows="3" maxlength="1000" placeholder="Puede ser algo grande o muy pequeño…"></textarea><small class="hint">También puedes escribir cómo te sentiste. Este espacio es tuyo.</small></div>
+              <div class="optional-fields"><div class="form-group"><label for="weight">Peso <span class="optional">opcional</span></label><div class="input-suffix"><input id="weight" name="weight" type="number" min="20" max="500" step="0.1" inputmode="decimal" placeholder="—"><span>kg</span></div></div><div class="form-group"><label for="photo">Selfie <span class="optional">opcional</span></label><label class="upload-label" for="photo"><span>↥</span><span id="photoLabel">Añadir foto</span></label><input id="photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp" class="visually-hidden"><button id="removePhoto" class="text-button hidden" type="button">Quitar foto</button></div></div>
+              <p class="hint privacy-hint">🔒 Tus registros y fotos solo se muestran tras iniciar sesión.</p>
+              <button id="saveButton" class="button primary full" type="submit">Guardar mi día <span aria-hidden="true">→</span></button>
+              <p id="entryError" class="form-error" role="alert"></p>
+            </form>
+          </section>
+          <aside class="side-stack"><div class="card encouragement"><div class="encouragement-icon">✷</div><p class="eyebrow">RECUERDA</p><h3>El progreso no necesita ser perfecto.</h3><p>Un día complicado no borra lo que has conseguido. Mañana puedes volver a empezar.</p></div><div class="card next-reward" id="nextReward"></div></aside>
+        </div>
+      </section>
+
+      <section id="section-progreso" class="section">
+        <div class="section-heading"><p class="eyebrow">MIRANDO HACIA ATRÁS</p><h1>Tu progreso<span class="brand-dot">.</span></h1><p class="muted">Cada registro es una forma de conocerte mejor.</p></div>
+        <div class="stat-grid" id="progressStats"></div>
+        <div class="chart-grid"><div class="card chart-card"><div class="card-heading"><div><p class="eyebrow">ÚLTIMOS 14 DÍAS</p><h2>Días sin chocolate</h2></div><span class="legend"><i></i> Registrado</span></div><div id="dayChart" class="day-chart"></div></div><div class="card chart-card"><div class="card-heading"><div><p class="eyebrow">TU BIENESTAR</p><h2>Estado de ánimo</h2></div></div><div id="moodChart" class="mood-chart"></div></div></div>
+        <div class="chart-grid"><div class="card chart-card"><div class="card-heading"><div><p class="eyebrow">OPCIONAL</p><h2>Tu peso</h2></div></div><div id="weightChart" class="line-chart"></div></div><div class="card chart-card"><div class="card-heading"><div><p class="eyebrow">EN IMÁGENES</p><h2>Tu galería</h2></div></div><div id="photoGallery" class="photo-gallery"></div></div></div>
+        <p class="chart-disclaimer">El peso, el ánimo y la piel pueden cambiar por muchos motivos. Estas gráficas te ayudan a observar tu experiencia, sin sacar conclusiones médicas.</p>
+      </section>
+
+      <section id="section-recompensas" class="section"><div class="section-heading"><p class="eyebrow">PEQUEÑOS GRANDES MOTIVOS</p><h1>Algo que celebrar<span class="brand-dot">.</span></h1><p class="muted">Tus recompensas se desbloquean con tu mejor racha. Disfrútalas a tu ritmo.</p></div><div class="reward-grid" id="rewardGrid"></div><div class="reward-note">♡ Las recompensas celebran el esfuerzo, y tu valor no depende de la racha.</div></section>
+
+      <section id="section-historial" class="section"><div class="section-heading"><p class="eyebrow">TU CAMINO</p><h1>Todos tus días<span class="brand-dot">.</span></h1><p class="muted">Puedes revisar y corregir cualquier registro.</p></div><div id="historyList" class="history-list"></div><div class="data-actions"><a class="text-button" href="/api/export" download>↓ Descargar mis datos (JSON)</a></div></section>
+    </main>
+    <footer class="footer"><span>Un día a la vez ♡</span><span>Hecho para acompañarte, siempre.</span></footer>
+  </div>
+</body>
+</html>

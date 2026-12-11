@@ -1,0 +1,19 @@
+{
+  "name": "addicted-to-you",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Un espacio privado para registrar avances diarios y celebrar pequeñas victorias.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --env-file-if-exists=.env server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "express": "^5.3.0",
+    "multer": "^2.0.2"
+  }
+}

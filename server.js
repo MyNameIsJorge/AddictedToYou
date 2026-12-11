@@ -1,0 +1,237 @@
+const express = require('express');
+const Database = require('better-sqlite3');
+const multer = require('multer');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const app = express();
+const port = Number(process.env.PORT || 3000);
+const password = process.env.APP_PASSWORD;
+const secret = process.env.SESSION_SECRET;
+if (!password || !secret || secret.length < 32) {
+  console.error('Configura APP_PASSWORD y SESSION_SECRET (32 caracteres como mínimo).');
+  process.exit(1);
+}
+
+const dataDir = process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.DATA_DIR || path.join(__dirname, 'data');
+fs.mkdirSync(dataDir, { recursive: true });
+const db = new Database(path.join(dataDir, 'addicted-to-you.db'));
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+db.exec(`
+  CREATE TABLE IF NOT EXISTS entries (
+    day TEXT PRIMARY KEY,
+    chocolate INTEGER NOT NULL CHECK (chocolate IN (0, 1)),
+    resisted INTEGER NOT NULL CHECK (resisted BETWEEN 0 AND 99),
+    mood INTEGER NOT NULL CHECK (mood BETWEEN 1 AND 5),
+    weight REAL CHECK (weight BETWEEN 20 AND 500),
+    note TEXT NOT NULL DEFAULT '',
+    photo BLOB,
+    photo_type TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS rewards (
+    id INTEGER PRIMARY KEY,
+    claimed_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL
+  );
+`);
+
+const rewards = [
+  { id: 1, days: 3, icon: '🧖', title: 'Masaje de pies', detail: 'Un rato para desconectar, solo para ti.' },
+  { id: 2, days: 7, icon: '🍽️', title: 'Cena especial', detail: 'Una cena juntos donde tú elijas.' },
+  { id: 3, days: 14, icon: '👗', title: 'Un vestido nuevo', detail: 'Elegimos uno que te haga ilusión.' },
+  { id: 4, days: 30, icon: '✨', title: 'Plan sorpresa', detail: 'Una experiencia pensada para celebrarte.' }
+];
+
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+    'Cache-Control': req.path.startsWith('/api/') ? 'no-store' : 'public, max-age=300'
+  });
+  next();
+});
+app.use(express.json({ limit: '20kb' }));
+
+function todayMadrid() {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+function isoDate(day) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const parsed = new Date(`${day}T12:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day;
+}
+function previousDay(day) {
+  const date = new Date(`${day}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+function getStats(entries, today = todayMadrid()) {
+  const byDay = new Map(entries.map(entry => [entry.day, entry]));
+  let current = 0;
+  let cursor = byDay.has(today) ? today : previousDay(today);
+  while (byDay.get(cursor)?.chocolate === 0) {
+    current += 1;
+    cursor = previousDay(cursor);
+  }
+  let best = 0;
+  let run = 0;
+  let lastDay = null;
+  for (const entry of [...entries].reverse()) {
+    if (entry.chocolate === 0) {
+      run = lastDay === previousDay(entry.day) ? run + 1 : 1;
+      best = Math.max(best, run);
+    } else {
+      run = 0;
+    }
+    lastDay = entry.day;
+  }
+  return {
+    currentStreak: current,
+    bestStreak: best,
+    resistedTotal: entries.reduce((sum, entry) => sum + entry.resisted, 0),
+    chocolateFreeDays: entries.filter(entry => entry.chocolate === 0).length,
+    loggedDays: entries.length
+  };
+}
+
+function hashToken(value) { return crypto.createHmac('sha256', secret).update(value).digest('hex'); }
+function isAuthenticated(req) {
+  const cookie = (req.headers.cookie || '').split('; ').find(part => part.startsWith('aty_session='));
+  if (!cookie) return false;
+  const token = cookie.slice('aty_session='.length);
+  if (!/^[a-f0-9]{64}$/.test(token)) return false;
+  return Boolean(db.prepare('SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ?').get(hashToken(token), Date.now()));
+}
+function requireAuth(req, res, next) {
+  if (!isAuthenticated(req)) return res.status(401).json({ error: 'Inicia sesión para continuar.' });
+  next();
+}
+function requireSameOrigin(req, res, next) {
+  const origin = req.headers.origin;
+  const host = req.get('host');
+  let valid = false;
+  try { valid = Boolean(origin && host && new URL(origin).host === host); } catch { /* Invalid origin. */ }
+  if (!valid) return res.status(403).json({ error: 'Solicitud no permitida.' });
+  next();
+}
+const failedLogins = new Map();
+app.post('/api/login', requireSameOrigin, (req, res) => {
+  const ip = req.ip;
+  const attempt = failedLogins.get(ip) || { count: 0, until: 0 };
+  if (attempt.until > Date.now()) return res.status(429).json({ error: 'Espera unos minutos antes de volver a intentarlo.' });
+  const supplied = typeof req.body.password === 'string' ? req.body.password : '';
+  const a = crypto.createHash('sha256').update(supplied).digest();
+  const b = crypto.createHash('sha256').update(password).digest();
+  if (!crypto.timingSafeEqual(a, b)) {
+    attempt.count += 1;
+    if (attempt.count >= 5) { attempt.until = Date.now() + 15 * 60_000; attempt.count = 0; }
+    failedLogins.set(ip, attempt);
+    return res.status(401).json({ error: 'Esa contraseña no es correcta.' });
+  }
+  failedLogins.delete(ip);
+  const token = crypto.randomBytes(32).toString('hex');
+  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
+  db.prepare('INSERT INTO sessions (token_hash, expires_at) VALUES (?, ?)').run(hashToken(token), Date.now() + 30 * 24 * 60 * 60_000);
+  res.cookie('aty_session', token, {
+    httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production',
+    path: '/', maxAge: 30 * 24 * 60 * 60_000
+  });
+  res.json({ ok: true });
+});
+app.post('/api/logout', requireSameOrigin, (req, res) => {
+  const cookie = (req.headers.cookie || '').split('; ').find(part => part.startsWith('aty_session='));
+  const token = cookie?.slice('aty_session='.length);
+  if (token && /^[a-f0-9]{64}$/.test(token)) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
+  res.clearCookie('aty_session', { path: '/' });
+  res.json({ ok: true });
+});
+
+const entryColumns = 'day, chocolate, resisted, mood, weight, note, updated_at, photo IS NOT NULL AS hasPhoto';
+function state() {
+  const entries = db.prepare(`SELECT ${entryColumns} FROM entries ORDER BY day DESC`).all();
+  const stats = getStats(entries);
+  const claimed = new Map(db.prepare('SELECT id, claimed_at FROM rewards').all().map(row => [row.id, row.claimed_at]));
+  return { today: todayMadrid(), entries, stats, rewards: rewards.map(reward => ({ ...reward, unlocked: stats.bestStreak >= reward.days, claimedAt: claimed.get(reward.id) || null })) };
+}
+app.get('/api/state', requireAuth, (req, res) => res.json(state()));
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 3 * 1024 * 1024, files: 1 } });
+app.put('/api/entries/:day', requireAuth, requireSameOrigin, upload.single('photo'), (req, res) => {
+  const day = req.params.day;
+  if (!isoDate(day) || day > todayMadrid()) return res.status(400).json({ error: 'Elige una fecha válida que no sea futura.' });
+  const chocolate = req.body.chocolate;
+  const resisted = Number(req.body.resisted);
+  const mood = Number(req.body.mood);
+  const weight = req.body.weight === '' || req.body.weight == null ? null : Number(req.body.weight);
+  const note = typeof req.body.note === 'string' ? req.body.note.trim() : '';
+  if (!['0', '1'].includes(chocolate) || !Number.isInteger(resisted) || resisted < 0 || resisted > 99 || !Number.isInteger(mood) || mood < 1 || mood > 5 || (weight !== null && (!Number.isFinite(weight) || weight < 20 || weight > 500)) || note.length > 1000) {
+    return res.status(400).json({ error: 'Revisa los datos del registro.' });
+  }
+  let photo = null;
+  let photoType = null;
+  if (req.file) {
+    const bytes = req.file.buffer;
+    const jpg = bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    const png = bytes.length > 8 && bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'));
+    const webp = bytes.length > 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
+    if (!jpg && !png && !webp) return res.status(400).json({ error: 'La foto debe ser JPG, PNG o WebP.' });
+    photo = bytes;
+    photoType = jpg ? 'image/jpeg' : png ? 'image/png' : 'image/webp';
+  } else if (req.body.removePhoto !== 'true') {
+    const existing = db.prepare('SELECT photo, photo_type FROM entries WHERE day = ?').get(day);
+    photo = existing?.photo || null;
+    photoType = existing?.photo_type || null;
+  }
+  db.prepare(`INSERT INTO entries (day, chocolate, resisted, mood, weight, note, photo, photo_type)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(day) DO UPDATE SET chocolate=excluded.chocolate, resisted=excluded.resisted,
+    mood=excluded.mood, weight=excluded.weight, note=excluded.note, photo=excluded.photo,
+    photo_type=excluded.photo_type, updated_at=CURRENT_TIMESTAMP`).run(day, Number(chocolate), resisted, mood, weight, note, photo, photoType);
+  res.json(state());
+});
+app.delete('/api/entries/:day', requireAuth, requireSameOrigin, (req, res) => {
+  if (!isoDate(req.params.day)) return res.status(400).json({ error: 'Fecha no válida.' });
+  db.prepare('DELETE FROM entries WHERE day = ?').run(req.params.day);
+  res.json(state());
+});
+app.get('/api/photos/:day', requireAuth, (req, res) => {
+  if (!isoDate(req.params.day)) return res.sendStatus(404);
+  const row = db.prepare('SELECT photo, photo_type FROM entries WHERE day = ?').get(req.params.day);
+  if (!row?.photo) return res.sendStatus(404);
+  res.set({ 'Content-Type': row.photo_type, 'Cache-Control': 'private, no-store' }).send(row.photo);
+});
+app.post('/api/rewards/:id/claim', requireAuth, requireSameOrigin, (req, res) => {
+  const reward = rewards.find(item => item.id === Number(req.params.id));
+  if (!reward || getStats(db.prepare(`SELECT ${entryColumns} FROM entries ORDER BY day DESC`).all()).bestStreak < reward.days) {
+    return res.status(400).json({ error: 'Esta recompensa todavía no está disponible.' });
+  }
+  db.prepare('INSERT INTO rewards (id, claimed_at) VALUES (?, CURRENT_TIMESTAMP) ON CONFLICT(id) DO NOTHING').run(reward.id);
+  res.json(state());
+});
+app.get('/api/export', requireAuth, (req, res) => {
+  const entries = db.prepare('SELECT * FROM entries ORDER BY day DESC').all().map(({ photo, photo_type, ...entry }) => ({
+    ...entry, photoType: photo_type, photoBase64: photo ? photo.toString('base64') : null
+  }));
+  const exportData = { exportedAt: new Date().toISOString(), entries, rewards: db.prepare('SELECT id, claimed_at FROM rewards').all() };
+  res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="mi-progreso.json"' }).send(JSON.stringify(exportData, null, 2));
+});
+app.get('/health', (req, res) => res.json({ ok: true }));
+app.use(express.static(path.join(__dirname, 'public')));
+app.use((error, req, res, next) => {
+  if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ error: 'La foto no puede superar 3 MB.' });
+  console.error(error);
+  res.status(500).json({ error: 'Ha ocurrido un error. Inténtalo de nuevo.' });
+});
+
+if (require.main === module) app.listen(port, '0.0.0.0', () => console.log(`AddictedToYou en http://localhost:${port}`));
+module.exports = { app, db, getStats, previousDay };
