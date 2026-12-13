@@ -31,6 +31,12 @@ db.exec(`
     photo_type TEXT,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
+  CREATE TABLE IF NOT EXISTS food_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    day TEXT NOT NULL REFERENCES entries(day) ON DELETE CASCADE,
+    photo BLOB NOT NULL,
+    photo_type TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS rewards (
     id INTEGER PRIMARY KEY,
     claimed_at TEXT
@@ -46,6 +52,9 @@ db.exec(`
   INSERT OR IGNORE INTO settings (key, value)
     SELECT 'plan_start', day FROM entries ORDER BY day ASC LIMIT 1;
 `);
+if (!db.prepare('PRAGMA table_info(entries)').all().some(column => column.name === 'exercise_minutes')) {
+  db.exec('ALTER TABLE entries ADD COLUMN exercise_minutes INTEGER CHECK (exercise_minutes BETWEEN 0 AND 1440)');
+}
 
 const rewards = [
   { id: 1, days: 7, icon: '🧖', title: 'Masaje de pies', detail: 'Un rato tranquilo para desconectar, solo para ti.' },
@@ -174,9 +183,11 @@ app.post('/api/logout', requireSameOrigin, (req, res) => {
   res.json({ ok: true });
 });
 
-const entryColumns = 'day, chocolate, resisted, mood, weight, note, updated_at, photo IS NOT NULL AS hasPhoto';
+const entryColumns = 'day, chocolate, resisted, mood, weight, note, exercise_minutes AS exerciseMinutes, updated_at, photo IS NOT NULL AS hasPhoto';
 function state() {
   const entries = db.prepare(`SELECT ${entryColumns} FROM entries ORDER BY day DESC`).all();
+  const foodPhotos = db.prepare('SELECT id, day FROM food_photos ORDER BY id').all();
+  for (const entry of entries) entry.foodPhotos = foodPhotos.filter(photo => photo.day === entry.day).map(photo => photo.id);
   const stats = getStats(entries);
   const claimed = new Map(db.prepare('SELECT id, claimed_at FROM rewards').all().map(row => [row.id, row.claimed_at]));
   const planStart = db.prepare("SELECT value FROM settings WHERE key = 'plan_start'").get()?.value || null;
@@ -184,39 +195,58 @@ function state() {
 }
 app.get('/api/state', requireAuth, (req, res) => res.json(state()));
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 3 * 1024 * 1024, files: 1 } });
-app.put('/api/entries/:day', requireAuth, requireSameOrigin, upload.single('photo'), (req, res) => {
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 3 * 1024 * 1024, files: 7 } });
+function imageType(bytes) {
+  const jpg = bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const png = bytes.length > 8 && bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'));
+  const webp = bytes.length > 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
+  return jpg ? 'image/jpeg' : png ? 'image/png' : webp ? 'image/webp' : null;
+}
+app.put('/api/entries/:day', requireAuth, requireSameOrigin, upload.fields([{ name: 'photo', maxCount: 1 }, { name: 'foodPhotos', maxCount: 6 }]), (req, res) => {
   const day = req.params.day;
   if (!isoDate(day) || day > todayMadrid()) return res.status(400).json({ error: 'Elige una fecha válida que no sea futura.' });
   const chocolate = req.body.chocolate;
   const resisted = Number(req.body.resisted);
   const mood = Number(req.body.mood);
   const weight = req.body.weight === '' || req.body.weight == null ? null : Number(req.body.weight);
+  const exercise = req.body.exercise;
+  const exerciseMinutes = exercise === '0' ? 0 : Number(req.body.exerciseMinutes);
   const note = typeof req.body.note === 'string' ? req.body.note.trim() : '';
-  if (!['0', '1'].includes(chocolate) || !Number.isInteger(resisted) || resisted < 0 || resisted > 99 || !Number.isInteger(mood) || mood < 1 || mood > 5 || (weight !== null && (!Number.isFinite(weight) || weight < 20 || weight > 500)) || note.length > 1000) {
+  if (!['0', '1'].includes(chocolate) || !Number.isInteger(resisted) || resisted < 0 || resisted > 99 || !Number.isInteger(mood) || mood < 1 || mood > 5 || !['0', '1'].includes(exercise) || (exercise === '1' && (!Number.isInteger(exerciseMinutes) || exerciseMinutes < 1 || exerciseMinutes > 1440)) || (weight !== null && (!Number.isFinite(weight) || weight < 20 || weight > 500)) || note.length > 1000) {
     return res.status(400).json({ error: 'Revisa los datos del registro.' });
+  }
+  const selfieFile = req.files?.photo?.[0];
+  const newFoodPhotos = req.files?.foodPhotos || [];
+  const removeFoodPhotos = req.body.removeFoodPhotos ? String(req.body.removeFoodPhotos).split(',').map(Number) : [];
+  const existingFoodPhotos = db.prepare('SELECT id FROM food_photos WHERE day = ?').all(day).map(row => row.id);
+  if (removeFoodPhotos.some(id => !Number.isSafeInteger(id) || !existingFoodPhotos.includes(id)) || existingFoodPhotos.length - new Set(removeFoodPhotos).size + newFoodPhotos.length > 6) {
+    return res.status(400).json({ error: 'Puedes guardar hasta 6 fotos de comida por día.' });
+  }
+  if ([selfieFile, ...newFoodPhotos].filter(Boolean).some(file => !imageType(file.buffer))) {
+    return res.status(400).json({ error: 'Las fotos deben ser JPG, PNG o WebP.' });
   }
   let photo = null;
   let photoType = null;
-  if (req.file) {
-    const bytes = req.file.buffer;
-    const jpg = bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-    const png = bytes.length > 8 && bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'));
-    const webp = bytes.length > 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
-    if (!jpg && !png && !webp) return res.status(400).json({ error: 'La foto debe ser JPG, PNG o WebP.' });
-    photo = bytes;
-    photoType = jpg ? 'image/jpeg' : png ? 'image/png' : 'image/webp';
+  if (selfieFile) {
+    photo = selfieFile.buffer;
+    photoType = imageType(photo);
   } else if (req.body.removePhoto !== 'true') {
     const existing = db.prepare('SELECT photo, photo_type FROM entries WHERE day = ?').get(day);
     photo = existing?.photo || null;
     photoType = existing?.photo_type || null;
   }
-  db.prepare(`INSERT INTO entries (day, chocolate, resisted, mood, weight, note, photo, photo_type)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  db.transaction(() => {
+    db.prepare(`INSERT INTO entries (day, chocolate, resisted, mood, weight, note, exercise_minutes, photo, photo_type)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(day) DO UPDATE SET chocolate=excluded.chocolate, resisted=excluded.resisted,
-    mood=excluded.mood, weight=excluded.weight, note=excluded.note, photo=excluded.photo,
-    photo_type=excluded.photo_type, updated_at=CURRENT_TIMESTAMP`).run(day, Number(chocolate), resisted, mood, weight, note, photo, photoType);
-  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('plan_start', ?)").run(day);
+    mood=excluded.mood, weight=excluded.weight, note=excluded.note, exercise_minutes=excluded.exercise_minutes,
+    photo=excluded.photo, photo_type=excluded.photo_type, updated_at=CURRENT_TIMESTAMP`).run(day, Number(chocolate), resisted, mood, weight, note, exerciseMinutes, photo, photoType);
+    const deletePhoto = db.prepare('DELETE FROM food_photos WHERE id = ? AND day = ?');
+    for (const id of removeFoodPhotos) deletePhoto.run(id, day);
+    const insertPhoto = db.prepare('INSERT INTO food_photos (day, photo, photo_type) VALUES (?, ?, ?)');
+    for (const file of newFoodPhotos) insertPhoto.run(day, file.buffer, imageType(file.buffer));
+    db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('plan_start', ?)").run(day);
+  })();
   res.json(state());
 });
 app.delete('/api/entries/:day', requireAuth, requireSameOrigin, (req, res) => {
@@ -230,6 +260,12 @@ app.get('/api/photos/:day', requireAuth, (req, res) => {
   if (!row?.photo) return res.sendStatus(404);
   res.set({ 'Content-Type': row.photo_type, 'Cache-Control': 'private, no-store' }).send(row.photo);
 });
+app.get('/api/food-photos/:id', requireAuth, (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) return res.sendStatus(404);
+  const row = db.prepare('SELECT photo, photo_type FROM food_photos WHERE id = ?').get(req.params.id);
+  if (!row) return res.sendStatus(404);
+  res.set({ 'Content-Type': row.photo_type, 'Cache-Control': 'private, no-store' }).send(row.photo);
+});
 app.post('/api/rewards/:id/claim', requireAuth, requireSameOrigin, (req, res) => {
   const reward = rewards.find(item => item.id === Number(req.params.id));
   if (!reward || getStats(db.prepare(`SELECT ${entryColumns} FROM entries ORDER BY day DESC`).all()).chocolateFreeDays < reward.days) {
@@ -239,8 +275,10 @@ app.post('/api/rewards/:id/claim', requireAuth, requireSameOrigin, (req, res) =>
   res.json(state());
 });
 app.get('/api/export', requireAuth, (req, res) => {
+  const foodPhotos = db.prepare('SELECT id, day, photo, photo_type FROM food_photos ORDER BY id').all();
   const entries = db.prepare('SELECT * FROM entries ORDER BY day DESC').all().map(({ photo, photo_type, ...entry }) => ({
-    ...entry, photoType: photo_type, photoBase64: photo ? photo.toString('base64') : null
+    ...entry, photoType: photo_type, photoBase64: photo ? photo.toString('base64') : null,
+    foodPhotos: foodPhotos.filter(item => item.day === entry.day).map(item => ({ id: item.id, photoType: item.photo_type, photoBase64: item.photo.toString('base64') }))
   }));
   const exportData = { exportedAt: new Date().toISOString(), planStart: db.prepare("SELECT value FROM settings WHERE key = 'plan_start'").get()?.value || null, entries, rewards: db.prepare('SELECT id, claimed_at FROM rewards').all() };
   res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="mi-progreso.json"' }).send(JSON.stringify(exportData, null, 2));
@@ -251,6 +289,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
 }));
 app.use((error, req, res, next) => {
   if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ error: 'La foto no puede superar 3 MB.' });
+  if (error instanceof multer.MulterError) return res.status(400).json({ error: 'Revisa las fotos: puedes añadir hasta 6 de comida por día.' });
   console.error(error);
   res.status(500).json({ error: 'Ha ocurrido un error. Inténtalo de nuevo.' });
 });

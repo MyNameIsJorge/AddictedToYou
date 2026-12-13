@@ -4,6 +4,7 @@ let state = null;
 let activeTab = 'hoy';
 let selectedDay = null;
 let removePhoto = false;
+let removedFoodPhotos = new Set();
 let noticeTimer;
 let factIndex = null;
 let breathingInterval;
@@ -15,6 +16,8 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '
 const formatDate = day => new Date(`${day}T12:00:00`).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
 const shortDate = day => new Date(`${day}T12:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
 const previousDay = day => { const date = new Date(`${day}T12:00:00Z`); date.setUTCDate(date.getUTCDate() - 1); return date.toISOString().slice(0, 10); };
+const weekStart = day => { const date = new Date(`${day}T12:00:00Z`); date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7); return date.toISOString().slice(0, 10); };
+const nextWeek = day => { const date = new Date(`${day}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + 7); return date.toISOString().slice(0, 10); };
 
 async function api(url, options = {}) {
   const response = await fetch(url, { credentials: 'same-origin', ...options });
@@ -78,13 +81,19 @@ function renderHome() {
   form.elements.resisted.value = entry?.resisted ?? 0;
   form.elements.weight.value = entry?.weight ?? '';
   form.elements.note.value = entry?.note ?? '';
+  form.elements.exerciseMinutes.value = entry?.exerciseMinutes > 0 ? entry.exerciseMinutes : '';
   if (entry) {
     form.querySelector(`[name="chocolate"][value="${entry.chocolate}"]`).checked = true;
     form.querySelector(`[name="mood"][value="${entry.mood}"]`).checked = true;
+    if (entry.exerciseMinutes != null) form.querySelector(`[name="exercise"][value="${entry.exerciseMinutes > 0 ? 1 : 0}"]`).checked = true;
   }
+  updateExerciseMinutes();
   removePhoto = false;
+  removedFoodPhotos = new Set();
   $('#photoLabel').textContent = entry?.hasPhoto ? 'Cambiar foto' : 'Añadir foto';
   $('#removePhoto').classList.toggle('hidden', !entry?.hasPhoto);
+  $('#foodPhotosLabel').textContent = 'Añadir fotos de comidas';
+  $('#existingFoodPhotos').innerHTML = (entry?.foodPhotos || []).map(id => `<div class="food-photo-item" data-food-photo="${id}"><img src="/api/food-photos/${id}" alt="Comida del ${escapeHtml(shortDate(selectedDay))}" loading="lazy"><button type="button" data-remove-food="${id}" aria-label="Quitar foto de comida">×</button></div>`).join('');
   $('#saveButton').innerHTML = entry ? 'Actualizar registro <span aria-hidden="true">→</span>' : 'Guardar mi día <span aria-hidden="true">→</span>';
   const upcoming = state.rewards.find(reward => !reward.unlocked);
   $('#nextReward').innerHTML = upcoming
@@ -119,13 +128,53 @@ function renderProgress() {
   $('#photoGallery').innerHTML = photos.length
     ? photos.map(entry => `<div class="photo-tile"><img src="/api/photos/${entry.day}" alt="Selfie del ${escapeHtml(shortDate(entry.day))}" loading="lazy"><span>${escapeHtml(shortDate(entry.day))}</span></div>`).join('')
     : '<div class="chart-empty">Las fotos que decidas añadir aparecerán aquí.</div>';
+  const foodDays = state.entries.filter(entry => entry.foodPhotos.length);
+  $('#foodGallery').innerHTML = foodDays.length
+    ? foodDays.map(entry => `<div class="food-day"><strong>${escapeHtml(formatDate(entry.day))}</strong><div class="photo-gallery">${entry.foodPhotos.map(id => `<div class="photo-tile"><img src="/api/food-photos/${id}" alt="Comida del ${escapeHtml(shortDate(entry.day))}" loading="lazy"></div>`).join('')}</div></div>`).join('')
+    : '<div class="chart-empty">Las fotos de tus comidas aparecerán aquí, ordenadas por día.</div>';
+  renderExerciseChart();
+}
+function renderExerciseChart() {
+  const logged = state.entries.filter(entry => entry.exerciseMinutes != null);
+  if (!logged.length) {
+    $('#exerciseChart').innerHTML = '<div class="chart-empty">Registra si has hecho deporte para ver tu evolución semanal.</div>';
+    return;
+  }
+  const byWeek = new Map();
+  for (const entry of logged) {
+    const week = weekStart(entry.day);
+    const value = byWeek.get(week) || { total: 0, days: 0 };
+    value.total += entry.exerciseMinutes;
+    value.days += 1;
+    byWeek.set(week, value);
+  }
+  const weeks = [];
+  for (let day = weekStart(logged.at(-1).day); day <= weekStart(logged[0].day); day = nextWeek(day)) weeks.push(day);
+  const visible = weeks.slice(-12);
+  const max = Math.max(30, ...visible.map(day => byWeek.get(day)?.total / byWeek.get(day)?.days || 0));
+  const width = Math.max(300, visible.length * 52);
+  const x = index => 25 + index * (width - 50) / Math.max(1, visible.length - 1);
+  const y = value => 112 - value / max * 82;
+  const segments = [];
+  let segment = [];
+  visible.forEach((day, index) => {
+    const week = byWeek.get(day);
+    if (week) segment.push(`${x(index)},${y(week.total / week.days)}`);
+    else if (segment.length) { segments.push(segment); segment = []; }
+  });
+  if (segment.length) segments.push(segment);
+  $('#exerciseChart').innerHTML = `<div class="exercise-chart-scroll"><svg viewBox="0 0 ${width} 155" style="min-width:${width}px" role="img" aria-label="Media semanal de minutos de deporte por día registrado"><line x1="20" y1="112" x2="${width - 20}" y2="112" stroke="#eae5e9"/>${segments.map(points => `<polyline points="${points.join(' ')}" fill="none" stroke="#7c9b73" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`).join('')}${visible.map((day, index) => {
+    const week = byWeek.get(day);
+    const average = week ? Math.round(week.total / week.days) : null;
+    return `${week ? `<circle cx="${x(index)}" cy="${y(week.total / week.days)}" r="5" fill="#64875d"><title>Semana del ${shortDate(day)}: ${average} min/día registrado (${week.days} ${week.days === 1 ? 'día' : 'días'})</title></circle><text x="${x(index)}" y="${Math.max(16, y(week.total / week.days) - 10)}" text-anchor="middle" fill="#526e4d" font-size="11">${average}</text>` : ''}<text x="${x(index)}" y="139" text-anchor="middle" fill="#99919b" font-size="10">${escapeHtml(shortDate(day))}</text>`;
+  }).join('')}</svg></div>`;
 }
 function renderRewards() {
   $('#rewardGrid').innerHTML = state.rewards.map(reward => `<article class="reward-card ${reward.unlocked ? 'unlocked' : ''}"><span class="reward-days">${reward.days} días acumulados</span><div class="reward-icon">${reward.icon}</div><h2>${escapeHtml(reward.title)}</h2><p>${escapeHtml(reward.detail)}</p>${reward.claimedAt ? '<span class="reward-status available">✓ Celebrada</span>' : reward.unlocked ? `<button class="button primary" type="button" data-claim="${reward.id}">Marcar como disfrutada</button>` : '<span class="reward-status">♡ Por desbloquear</span>'}</article>`).join('');
 }
 function renderHistory() {
   $('#historyList').innerHTML = state.entries.length
-    ? state.entries.map(entry => `<article class="history-item"><span class="history-symbol ${entry.chocolate ? 'chocolate' : ''}">${entry.chocolate ? '♡' : '✦'}</span><div class="history-main"><strong>${escapeHtml(formatDate(entry.day))}</strong><div class="history-meta">${entry.chocolate ? 'Tomé dulces con chocolate' : 'Sin esos dulces'} · ${entry.resisted} ${entry.resisted === 1 ? 'tentación superada' : 'tentaciones superadas'} · ${moods[entry.mood - 1]}${entry.weight == null ? '' : ` · ${entry.weight} kg`}${entry.hasPhoto ? ' · 📷' : ''}</div>${entry.note ? `<p>${escapeHtml(entry.note)}</p>` : ''}</div><div class="history-actions"><button type="button" data-edit="${entry.day}">Editar</button><button type="button" data-delete="${entry.day}">Eliminar</button></div></article>`).join('')
+    ? state.entries.map(entry => `<article class="history-item"><span class="history-symbol ${entry.chocolate ? 'chocolate' : ''}">${entry.chocolate ? '♡' : '✦'}</span><div class="history-main"><strong>${escapeHtml(formatDate(entry.day))}</strong><div class="history-meta">${entry.chocolate ? 'Tomé dulces con chocolate' : 'Sin esos dulces'} · ${entry.resisted} ${entry.resisted === 1 ? 'tentación superada' : 'tentaciones superadas'} · ${moods[entry.mood - 1]}${entry.weight == null ? '' : ` · ${entry.weight} kg`}${entry.exerciseMinutes == null ? '' : entry.exerciseMinutes ? ` · ${entry.exerciseMinutes} min de deporte` : ' · Sin deporte'}${entry.hasPhoto ? ' · 📷 selfie' : ''}${entry.foodPhotos.length ? ` · 📷 ${entry.foodPhotos.length} ${entry.foodPhotos.length === 1 ? 'comida' : 'comidas'}` : ''}</div>${entry.note ? `<p>${escapeHtml(entry.note)}</p>` : ''}${entry.foodPhotos.length ? `<div class="history-food-photos">${entry.foodPhotos.map(id => `<img src="/api/food-photos/${id}" alt="Comida del ${escapeHtml(shortDate(entry.day))}" loading="lazy">`).join('')}</div>` : ''}</div><div class="history-actions"><button type="button" data-edit="${entry.day}">Editar</button><button type="button" data-delete="${entry.day}">Eliminar</button></div></article>`).join('')
     : '<div class="empty-state">Aún no hay registros. Tu camino empieza con el primer día ♡</div>';
 }
 function render() { renderHome(); renderProgress(); renderRewards(); renderHistory(); }
@@ -196,16 +245,33 @@ $('#breathingButton').addEventListener('click', () => {
 });
 $('#minusResisted').addEventListener('click', () => { const input = $('#resisted'); input.value = Math.max(0, Number(input.value || 0) - 1); });
 $('#plusResisted').addEventListener('click', () => { const input = $('#resisted'); input.value = Math.min(99, Number(input.value || 0) + 1); });
+function updateExerciseMinutes() {
+  const active = $('#entryForm').querySelector('[name="exercise"]:checked')?.value === '1';
+  $('#exerciseMinutesGroup').classList.toggle('hidden', !active);
+  $('#exerciseMinutes').disabled = !active;
+  $('#exerciseMinutes').required = active;
+}
+$$('[name="exercise"]').forEach(input => input.addEventListener('change', updateExerciseMinutes));
 $('#photo').addEventListener('change', () => { const photo = $('#photo').files[0]; $('#photoLabel').textContent = photo ? photo.name : 'Añadir foto'; if (photo) { removePhoto = false; $('#removePhoto').classList.remove('hidden'); } });
 $('#removePhoto').addEventListener('click', () => { $('#photo').value = ''; $('#photoLabel').textContent = 'Añadir foto'; removePhoto = true; $('#removePhoto').classList.add('hidden'); });
+$('#foodPhotos').addEventListener('change', () => { const count = $('#foodPhotos').files.length; $('#foodPhotosLabel').textContent = count ? `${count} ${count === 1 ? 'foto seleccionada' : 'fotos seleccionadas'}` : 'Añadir fotos de comidas'; });
+$('#existingFoodPhotos').addEventListener('click', event => {
+  const button = event.target.closest('[data-remove-food]');
+  if (!button) return;
+  removedFoodPhotos.add(Number(button.dataset.removeFood));
+  button.closest('.food-photo-item').remove();
+});
 $('#backToToday').addEventListener('click', () => { selectedDay = state.today; renderHome(); });
 $('#entryForm').addEventListener('submit', async event => {
   event.preventDefault();
   $('#entryError').textContent = '';
   const button = $('#saveButton');
   const form = new FormData(event.currentTarget);
-  if (!form.has('chocolate') || !form.has('mood')) { $('#entryError').textContent = 'Elige una respuesta y tu estado de ánimo.'; return; }
+  if (!form.has('chocolate') || !form.has('mood') || !form.has('exercise')) { $('#entryError').textContent = 'Responde a las preguntas del día.'; return; }
   if (removePhoto) form.set('removePhoto', 'true');
+  if (removedFoodPhotos.size) form.set('removeFoodPhotos', [...removedFoodPhotos].join(','));
+  const existingCount = (state.entries.find(entry => entry.day === selectedDay)?.foodPhotos.length || 0) - removedFoodPhotos.size;
+  if (existingCount + $('#foodPhotos').files.length > 6) { $('#entryError').textContent = 'Puedes guardar hasta 6 fotos de comida por día.'; return; }
   button.disabled = true;
   try {
     const oldUnlocks = new Set(state.rewards.filter(reward => reward.unlocked).map(reward => reward.id));
@@ -231,7 +297,7 @@ $('#historyList').addEventListener('click', async event => {
   const del = event.target.closest('[data-delete]');
   if (edit) { selectedDay = edit.dataset.edit; renderHome(); setTab('hoy'); return; }
   if (del) {
-    if (!confirm(`¿Eliminar el registro del ${shortDate(del.dataset.delete)}? También se borrará su foto.`)) return;
+    if (!confirm(`¿Eliminar el registro del ${shortDate(del.dataset.delete)}? También se borrarán sus fotos.`)) return;
     try { state = await api(`/api/entries/${del.dataset.delete}`, { method: 'DELETE' }); render(); showNotice('Registro eliminado.'); }
     catch (error) { showNotice(error.message); }
   }
